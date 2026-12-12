@@ -1,9 +1,11 @@
 package com.mova.core.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mova.core.config.CorsProperties;
 import com.mova.core.error.ApiError;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
@@ -11,6 +13,7 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.Customizer;
@@ -44,6 +47,9 @@ public class SecurityConfig {
             "/swagger-ui.html"
     };
 
+    /** The value shipped in {@code application.yml}; never acceptable outside development. */
+    private static final String DEVELOPMENT_SECRET = "dev-only-mova-secret-key-change-in-production";
+
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http,
                                             ObjectMapper objectMapper,
@@ -69,13 +75,19 @@ public class SecurityConfig {
     }
 
     @Bean
-    SecretKey jwtSecretKey(JwtProperties properties) {
+    SecretKey jwtSecretKey(JwtProperties properties, Environment environment) {
         String secret = properties.secret();
-        if (secret == null || secret.getBytes(java.nio.charset.StandardCharsets.UTF_8).length < 32) {
+        if (secret == null || secret.getBytes(StandardCharsets.UTF_8).length < 32) {
             throw new IllegalStateException(
                     "mova.security.jwt.secret must be at least 32 bytes long (HS256)");
         }
-        return new SecretKeySpec(secret.getBytes(java.nio.charset.StandardCharsets.UTF_8), "HmacSHA256");
+        // A production deployment that inherited the development secret signs tokens anyone
+        // holding the repository can forge; refuse to start instead of running insecurely.
+        if (DEVELOPMENT_SECRET.equals(secret) && environment.matchesProfiles("prod")) {
+            throw new IllegalStateException(
+                    "mova.security.jwt.secret is still the development placeholder; set MOVA_JWT_SECRET");
+        }
+        return new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
     }
 
     @Bean
@@ -101,13 +113,22 @@ public class SecurityConfig {
     }
 
     @Bean
-    CorsConfigurationSource corsConfigurationSource() {
-        CorsConfiguration config = new CorsConfiguration();
-        config.setAllowedOriginPatterns(List.of("*"));
-        config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        config.setAllowedHeaders(List.of("*"));
-        config.setMaxAge(3600L);
+    CorsConfigurationSource corsConfigurationSource(CorsProperties cors) {
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        List<String> origins = cors.origins();
+        if (origins.isEmpty()) {
+            // No browser client is served: the Android and iOS apps never send an Origin header.
+            // Leaving every path unregistered makes Spring reject cross-origin calls outright.
+            return source;
+        }
+
+        CorsConfiguration config = new CorsConfiguration();
+        config.setAllowedOrigins(origins);
+        config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
+        config.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept"));
+        config.setExposedHeaders(List.of("Content-Disposition"));
+        config.setAllowCredentials(false);
+        config.setMaxAge(3600L);
         source.registerCorsConfiguration("/api/**", config);
         return source;
     }
