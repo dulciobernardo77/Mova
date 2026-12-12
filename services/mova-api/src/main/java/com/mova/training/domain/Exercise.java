@@ -21,6 +21,10 @@ public class Exercise {
     @Column(nullable = false, length = 120)
     private String name;
 
+    /** Lower-cased, accent-free copy of {@link #name}; see {@code Text.normalize}. */
+    @Column(name = "name_normalized", nullable = false, length = 120)
+    private String nameNormalized;
+
     @Column(nullable = false, unique = true, length = 140)
     private String slug;
 
@@ -52,6 +56,10 @@ public class Exercise {
 
     public String getName() {
         return name;
+    }
+
+    public String getNameNormalized() {
+        return nameNormalized;
     }
 
     public String getSlug() {

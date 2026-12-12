@@ -9,11 +9,15 @@ import org.springframework.data.repository.query.Param;
 
 public interface ExerciseRepository extends JpaRepository<Exercise, UUID> {
 
+    /**
+     * Blank ("") string means "no filter". Sentinels are used instead of null parameters because
+     * PostgreSQL cannot infer the type of an unbound parameter inside a string concatenation.
+     */
     @Query("""
             select e from Exercise e
-            where (:query is null or lower(e.name) like concat('%', :query, '%'))
-              and (:muscleGroup is null or e.muscleGroup = :muscleGroup)
-              and (:equipment is null or e.equipment = :equipment)
+            where (:query = '' or e.nameNormalized like concat('%', :query, '%'))
+              and (:muscleGroup = '' or e.muscleGroup = :muscleGroup)
+              and (:equipment = '' or e.equipment = :equipment)
             order by e.difficulty asc, e.name asc
             """)
     List<Exercise> search(@Param("query") String query,

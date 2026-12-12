@@ -13,12 +13,14 @@ public interface FoodItemRepository extends JpaRepository<FoodItem, UUID> {
      * Accent-insensitive substring search over the normalised name. Results prefer verified
      * records, then alphabetical order so the list is stable for pagination.
      *
-     * <p>When {@code query} is null the catalogue head is returned, which the app uses to show
-     * "alimentos mais registados" before the user types anything.
+     * <p>A blank ({@code ""}) query returns the catalogue head, which the app uses to show
+     * "alimentos mais registados" before the user types anything. A sentinel is used instead of
+     * null because PostgreSQL cannot infer the type of an unbound parameter inside a string
+     * concatenation.
      */
     @Query("""
             select f from FoodItem f
-            where (:query is null or f.nameNormalized like concat('%', :query, '%'))
+            where (:query = '' or f.nameNormalized like concat('%', :query, '%'))
             order by f.verified desc, f.name asc
             """)
     List<FoodItem> search(@Param("query") String query, Pageable pageable);

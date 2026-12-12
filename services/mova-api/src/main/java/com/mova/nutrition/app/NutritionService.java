@@ -34,7 +34,7 @@ public class NutritionService {
         String normalized = Text.normalize(Text.trimToNull(query));
         int pageSize = limit == null ? DEFAULT_LIMIT : Math.clamp(limit, 1, MAX_LIMIT);
 
-        List<FoodItem> items = foods.search(normalized, PageRequest.of(0, pageSize));
+        List<FoodItem> items = foods.search(normalized == null ? "" : normalized, PageRequest.of(0, pageSize));
         if (items.isEmpty()) {
             return List.of();
         }

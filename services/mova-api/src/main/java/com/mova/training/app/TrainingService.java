@@ -31,9 +31,9 @@ public class TrainingService {
         int pageSize = limit == null ? DEFAULT_LIMIT : Math.min(Math.max(limit, 1), MAX_LIMIT);
 
         return exercises.search(
-                        normalizedQuery,
-                        uppercaseOrNull(muscleGroup),
-                        uppercaseOrNull(equipment),
+                        normalizedQuery == null ? "" : normalizedQuery,
+                        uppercaseOrEmpty(muscleGroup),
+                        uppercaseOrEmpty(equipment),
                         PageRequest.of(0, pageSize))
                 .stream()
                 .map(ExerciseView::from)
@@ -47,8 +47,8 @@ public class TrainingService {
         return ExerciseView.from(exercise);
     }
 
-    private String uppercaseOrNull(String value) {
+    private String uppercaseOrEmpty(String value) {
         String trimmed = Text.trimToNull(value);
-        return trimmed == null ? null : trimmed.toUpperCase(Locale.ROOT);
+        return trimmed == null ? "" : trimmed.toUpperCase(Locale.ROOT);
     }
 }
