@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- MOVA identity: black canvas, lime accent. -->
+    <color name="mova_black">#0A0A0A</color>
+    <color name="mova_lime">#C7F436</color>
+</resources>
