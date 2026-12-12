@@ -27,6 +27,10 @@ public record LogMealRequest(
         @Size(max = 20, message = "at most 20 items per meal")
         List<Item> items) {
 
+    /**
+     * Bounds mirror what food can physically be: grams of any macro cannot exceed grams of food, and
+     * a negative number is never a measurement. {@code confidence} is always a 0..1 probability.
+     */
     public record Item(
             UUID foodId,
             @Size(max = 160, message = "label must have at most 160 characters") String label,
@@ -34,12 +38,26 @@ public record LogMealRequest(
             @DecimalMin(value = "1.0", message = "must be at least 1 gram")
             @DecimalMax(value = "5000.0", message = "must be at most 5000 grams")
             Double grams,
+            @DecimalMin(value = "0.0", message = "must not be negative")
+            @DecimalMax(value = "10000.0", message = "must be at most 10000 kcal")
             Double kcal,
+            @DecimalMin(value = "0.0", message = "must not be negative")
+            @DecimalMax(value = "5000.0", message = "must be at most 5000 grams")
             Double proteinG,
+            @DecimalMin(value = "0.0", message = "must not be negative")
+            @DecimalMax(value = "5000.0", message = "must be at most 5000 grams")
             Double carbsG,
+            @DecimalMin(value = "0.0", message = "must not be negative")
+            @DecimalMax(value = "5000.0", message = "must be at most 5000 grams")
             Double fatG,
+            @DecimalMin(value = "0.0", message = "must not be negative")
+            @DecimalMax(value = "10000.0", message = "must be at most 10000 kcal")
             Double kcalMin,
+            @DecimalMin(value = "0.0", message = "must not be negative")
+            @DecimalMax(value = "10000.0", message = "must be at most 10000 kcal")
             Double kcalMax,
+            @DecimalMin(value = "0.0", message = "must be between 0 and 1")
+            @DecimalMax(value = "1.0", message = "must be between 0 and 1")
             Double confidence) {
     }
 }
