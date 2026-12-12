@@ -38,10 +38,15 @@ mova:
   security:
     jwt:
       # MUST be overridden in every non-local environment (env var MOVA_JWT_SECRET).
+      # The prod profile refuses to start with this value.
       secret: ${MOVA_JWT_SECRET:dev-only-mova-secret-key-change-in-production}
       access-token-ttl: PT15M
       refresh-token-ttl: P30D
       issuer: mova-api
+  cors:
+    # Empty means no browser origin is allowed; the mobile apps do not use CORS. Add the web
+    # origins you serve, comma separated (e.g. http://localhost:5173 in development).
+    allowed-origins: ${MOVA_CORS_ALLOWED_ORIGINS:}
   defaults:
     region: AO
     locale: pt-AO
