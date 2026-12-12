@@ -1,25 +1,35 @@
+# Local development stack. Production does not use this file: the API points at a managed
+# PostgreSQL and every secret comes from the environment (see services/mova-api/src/main/resources/
+# application-prod.yml). Never reuse these credentials outside a workstation.
+#
+#   cp infra/.env.example infra/.env   # then edit it
+#   docker compose --env-file infra/.env -f infra/docker-compose.yml up -d
 services:
   postgres:
     image: postgis/postgis:16-3.4
     container_name: mova-postgres
     environment:
-      POSTGRES_DB: mova
-      POSTGRES_USER: mova
-      POSTGRES_PASSWORD: mova
+      POSTGRES_DB: ${MOVA_DB_NAME:-mova}
+      POSTGRES_USER: ${MOVA_DB_USER:-mova}
+      POSTGRES_PASSWORD: ${MOVA_DB_PASSWORD:?MOVA_DB_PASSWORD is required; copy infra/.env.example to infra/.env}
       TZ: Africa/Luanda
     ports:
-      - "5432:5432"
+      - "${MOVA_DB_PORT:-5432}:5432"
     volumes:
       - mova-pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U mova -d mova"]
+      test: ["CMD-SHELL", "pg_isready -U ${MOVA_DB_USER:-mova} -d ${MOVA_DB_NAME:-mova}"]
       interval: 10s
       timeout: 5s
       retries: 10
 
+  # Provisioned for caching, rate limiting and background jobs, none of which the API uses yet.
+  # Kept behind a profile so an ordinary `up` does not start a service nothing connects to:
+  #   docker compose -f infra/docker-compose.yml --profile cache up -d
   redis:
     image: redis:7-alpine
     container_name: mova-redis
+    profiles: ["cache"]
     command: ["redis-server", "--appendonly", "yes"]
     ports:
       - "6379:6379"
