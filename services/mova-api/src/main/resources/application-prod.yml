@@ -1,0 +1,49 @@
+# Production profile. Activate with SPRING_PROFILES_ACTIVE=prod and export every variable below:
+# the placeholders have no defaults on purpose, so a missing secret stops the boot instead of
+# falling back to a development value.
+#
+#   MOVA_DB_URL / MOVA_DB_USER / MOVA_DB_PASSWORD   managed PostgreSQL
+#   MOVA_JWT_SECRET                                 at least 32 random bytes, from a secret manager
+#   MOVA_CORS_ALLOWED_ORIGINS                       e.g. https://app.mova.ao (empty = no browser client)
+#
+# TLS terminates in front of the application; forward-headers-strategy makes it honour
+# X-Forwarded-Proto so redirects and secure cookies keep the original scheme.
+
+spring:
+  datasource:
+    url: ${MOVA_DB_URL}
+    username: ${MOVA_DB_USER}
+    password: ${MOVA_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: ${MOVA_DB_POOL_SIZE:20}
+
+server:
+  forward-headers-strategy: framework
+  error:
+    include-message: never
+    include-stacktrace: never
+
+mova:
+  security:
+    jwt:
+      secret: ${MOVA_JWT_SECRET}
+  cors:
+    allowed-origins: ${MOVA_CORS_ALLOWED_ORIGINS:}
+
+# The API contract is documented in the repository, not served from production.
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+management:
+  endpoint:
+    health:
+      show-details: never
+
+logging:
+  level:
+    root: WARN
+    com.mova: INFO
+    org.hibernate.SQL: WARN
