@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../design_system/mova_theme.dart';
+import 'sync_banner.dart';
 
 /// App shell: five branches (Hoje, Treinos, Nutrição, Atividade, Perfil).
 ///
@@ -15,7 +16,13 @@ class HomeShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: navigationShell,
+      // Offline status sits above every tab, so a queued meal is never invisible.
+      body: Column(
+        children: <Widget>[
+          const SyncBanner(),
+          Expanded(child: navigationShell),
+        ],
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: navigationShell.currentIndex,
         onDestinationSelected: (index) {

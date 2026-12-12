@@ -2,6 +2,8 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/api_exception.dart';
+import '../../../core/offline/offline_context.dart';
+import '../../../core/offline/offline_providers.dart';
 import '../../../core/session/session_controller.dart';
 
 /// The account itself (identity module) — changes rarely.
@@ -89,15 +91,33 @@ class Me {
 }
 
 class ProfileApi {
-  ProfileApi(this._dio);
+  ProfileApi(this._dio, {OfflineContext? offline}) : _offline = offline;
+
+  /// Cached so the dashboard can greet the user by name with no network at all.
+  static const String meCacheName = 'me';
 
   final Dio _dio;
+  final OfflineContext? _offline;
 
   Future<Me> me() async {
     try {
       final response = await _dio.get<Map<String, dynamic>>('/api/v1/me');
-      return Me.fromJson(response.data ?? const <String, dynamic>{});
+      final payload = response.data ?? const <String, dynamic>{};
+      final offline = _offline;
+      if (offline != null) {
+        await offline.remember(meCacheName, payload);
+        offline.connectionRestored();
+      }
+      return Me.fromJson(payload);
     } on DioException catch (error) {
+      final offline = _offline;
+      if (offline != null && isNetworkFailure(error)) {
+        final cached = await offline.cached(meCacheName);
+        if (cached != null) {
+          offline.markOffline();
+          return Me.fromJson(cached.payload);
+        }
+      }
       throw ApiException.fromDio(error);
     }
   }
@@ -128,6 +148,8 @@ class ProfileApi {
           if (visibility != null) 'visibility': visibility,
         },
       );
+      // The cached account is now outdated: the next read must come from the server.
+      await _offline?.forget(meCacheName);
       return Profile.fromJson(response.data ?? const <String, dynamic>{});
     } on DioException catch (error) {
       throw ApiException.fromDio(error);
@@ -135,8 +157,12 @@ class ProfileApi {
   }
 }
 
-final profileApiProvider =
-    Provider<ProfileApi>((ref) => ProfileApi(ref.watch(dioProvider)));
+final profileApiProvider = Provider<ProfileApi>(
+  (ref) => ProfileApi(
+    ref.watch(dioProvider),
+    offline: ref.watch(offlineContextProvider),
+  ),
+);
 
 /// Account + profile of the signed-in user, shared by the dashboard and the
 /// profile tab. Call `ref.invalidate(meProvider)` after changes.

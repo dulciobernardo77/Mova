@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/api_exception.dart';
+import '../../../core/offline/offline_providers.dart';
 import '../../../core/session/session_controller.dart';
 import '../../../design_system/mova_theme.dart';
 import '../../../design_system/widgets.dart';
@@ -154,7 +155,13 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   }
 
   Future<void> _logout() async {
+    // Send what is queued before leaving; anything still pending stays in this account's
+    // outbox and is replayed the next time it signs in.
+    await ref.read(syncProvider.notifier).flush();
+    final userId = ref.read(sessionProvider)?.userId;
     await ref.read(sessionProvider.notifier).logout();
+    // The phone may be shared: the cached diary must not outlive the session.
+    await ref.read(jsonCacheProvider).clear(userId);
   }
 
   @override

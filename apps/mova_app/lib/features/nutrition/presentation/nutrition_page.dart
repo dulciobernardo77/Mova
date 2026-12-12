@@ -16,6 +16,9 @@ const Map<String, String> _mealLabels = <String, String>{
   'DINNER': 'Jantar',
 };
 
+/// What happened to a meal the user just logged: stored now, or waiting for a network.
+enum _LogOutcome { saved, queued }
+
 /// Meal type guessed from the clock, so logging does not start with a pointless choice.
 String _mealTypeNow() {
   final hour = DateTime.now().hour;
@@ -111,7 +114,7 @@ class _NutritionPageState extends ConsumerState<NutritionPage> {
   }
 
   Future<void> _openLogSheet(Food food) async {
-    final logged = await showModalBottomSheet<bool>(
+    final outcome = await showModalBottomSheet<_LogOutcome>(
       context: context,
       isScrollControlled: true,
       backgroundColor: MovaColors.surface,
@@ -120,9 +123,11 @@ class _NutritionPageState extends ConsumerState<NutritionPage> {
       ),
       builder: (context) => _LogMealSheet(food: food),
     );
-    if (logged == true && mounted) {
+    if (outcome != null && mounted) {
       _loadDay();
-      _notify('${food.name} registado no diário');
+      _notify(outcome == _LogOutcome.queued
+          ? '${food.name} guardado no telefone — enviamos quando houver rede'
+          : '${food.name} registado no diário');
     }
   }
 
@@ -380,6 +385,14 @@ class _DayCard extends StatelessWidget {
                               color: MovaColors.textSecondary,
                             ),
                           ),
+                          if (meal.id.startsWith('local:')) ...<Widget>[
+                            const SizedBox(width: 6),
+                            const Icon(
+                              Icons.cloud_upload_outlined,
+                              size: 14,
+                              color: MovaColors.textSecondary,
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -496,14 +509,17 @@ class _LogMealSheetState extends ConsumerState<_LogMealSheet> {
     });
 
     try {
-      await ref.read(diaryApiProvider).logMeal(
+      final meal = await ref.read(diaryApiProvider).logMeal(
             mealType: _mealType,
             items: <LogMealItem>[
               LogMealItem.food(foodId: widget.food.id, grams: grams),
             ],
           );
       if (mounted) {
-        Navigator.of(context).pop(true);
+        // A `local:` id means the write is in the outbox, not on the server yet.
+        Navigator.of(context).pop(
+          meal.id.startsWith('local:') ? _LogOutcome.queued : _LogOutcome.saved,
+        );
       }
     } on ApiException catch (error) {
       if (mounted) {
