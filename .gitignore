@@ -48,3 +48,6 @@ key.properties
 
 # --- Runtime data ---
 /pgdata/
+
+# Local API output redirected by the scheduled task
+/services/mova-api/*.log*

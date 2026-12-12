@@ -15,6 +15,9 @@ class ApiException implements Exception {
 
   bool get isUnauthorized => statusCode == 401;
 
+  /// True when the server was never reached, so the write is safe to keep and retry.
+  bool get isOffline => code == 'network_unavailable';
+
   /// Maps a [DioException] onto the backend's `ApiError` envelope when present.
   factory ApiException.fromDio(DioException error) {
     final response = error.response;
