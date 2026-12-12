@@ -71,9 +71,15 @@ The model never invents macros.
 - Macros are computed when the meal is written and stored on `meal_log_items`, so editing the
   catalogue later never rewrites history; totals are just a sum over the day's rows.
 - Writes carry a client-generated `clientId`; a replay returns the row that already exists instead of
-  appending a duplicate. The mobile queue can therefore retry blindly after a timeout.
+  appending a duplicate. The mobile queue can therefore retry blindly after a timeout. The unique
+  index is the arbiter, so two replays arriving at the same instant cannot both insert: the loser
+  reads back the winner's row and answers with it instead of failing.
+- An entry belongs to the day of its stored timestamp, never to the clock at read time: water queued
+  before midnight and delivered after it is still counted on yesterday and the response says so.
 - A catalogue `foodId` is authoritative; free text is a fallback that must bring its own `kcal`,
-  otherwise the request is rejected (`item_needs_kcal`) rather than inventing a number.
+  otherwise the request is rejected (`item_needs_kcal`) rather than inventing a number. Free-text
+  numbers are bounds-checked (no negative macros, `confidence` in 0..1) and the estimate must sit
+  inside the range it declares (`invalid_kcal_range`).
 - Targets are versioned by `effective_from`: setting a target upserts today's row, and reading returns
   the row in force, so historical days keep the target they were lived under.
 
@@ -85,10 +91,28 @@ The model never invents macros.
   router redirect is derived from it.
 - Dio interceptor adds the bearer token and refreshes once per burst of 401s (single-flight),
   because parallel refreshes would revoke each other.
-- Offline-first stance: catalogue reads are cacheable and idempotent writes carry a `client_id`
-  (already enforced by unique indexes on `meal_logs` and `workout_sessions`).
-- The nutrition screen still renders from the seeded catalogue; wiring it to `/nutrition/day` is the
-  next client step (the API side is done).
+- Offline-first, three layers under `core/offline/`:
+  - `LocalStore` abstracts persistence (`shared_preferences` wired in `main.dart`; `MemoryStore` is
+    the default, so widget tests never touch platform channels).
+  - `JsonCache` keeps the last successful response per user per name (`day:<ISO>`, `food:<id>`,
+    `catalogue::<page>`, `me`) with a 12 h freshness hint. While offline, a hit renders the screen
+    and a miss surfaces the normal error. The user id is part of every key, so caches cannot leak
+    between accounts; logout flushes the queue, then clears that user's cache.
+  - `Outbox` is a durable per-user FIFO of `PendingWrite` (method, path, body, createdAt). Writes
+    are queued with the same `clientId` the server dedupes on, and `loggedAt` is frozen at queue
+    time so a replay hours later still lands on the day the user ate.
+- `OutboxRunner` replays in order: success removes the write, a network failure stops the run (the
+  rest stay queued), a permanent 4xx drops it — except 401/408/429, which are retried.
+- `SyncController` owns the network story for the UI (`SyncState`: online, pending, flushing). It
+  retries on a 45 s timer (with a 3-minute cooldown while offline, since a failed attempt already
+  costs the full connect timeout), on the next successful read (`connectionRestored()`) or from the
+  banner button. `SyncBanner` in the shell only takes space when something is queued or offline.
+- Writes made offline come back as `local:<clientId>` ids; the day view overlays queued meals and
+  water on the cached day (`pending_overlay.dart`), resolving each `foodId` from the cached
+  catalogue and labelling a never-cached food "Alimento por sincronizar" instead of inventing
+  kcal. Deleting a `local:` meal simply removes its queued write.
+- Catalogue and training reads fall back to cached pages when the network is gone, and offline
+  search filters the cached bootstrap page by name (and muscle group) — data-light by design.
 
 ## Security and privacy
 
@@ -97,7 +121,29 @@ The model never invents macros.
 - Health data is private by default (`user_profiles.visibility = PRIVATE`); consent records are
   modelled separately so the legal text can evolve without touching the profile.
 - Angola: Lei 22/11 (data protection) — export/delete flows are a product requirement, not an add-on.
+  `GET /api/v1/me/export` returns every record the caller owns (account, profile, targets, meals,
+  water) as a downloadable JSON, never the password hash. `DELETE /api/v1/me` re-authenticates with
+  the password and removes rows leaf-up explicitly: refresh tokens, meal items, meals, water, targets,
+  profile, user. `privacy` is the only module allowed to reach into other modules' repositories.
 - Errors never leak stack traces: one envelope (`code`, `message`, `fieldErrors`, `path`).
+- An unmapped path is a client mistake: 404 `not_found` (handled both as
+  `NoHandlerFoundException` and Spring 6.1's `NoResourceFoundException`), never a 500.
+
+## Environments
+
+- Profiles: `dev` is the default (`application.yml`, development JWT secret, Swagger on, SQL logs
+  visible); `prod` (`application-prod.yml`) has no default for `MOVA_DB_URL`, `MOVA_DB_USER`,
+  `MOVA_DB_PASSWORD` or `MOVA_JWT_SECRET`, so a missing value stops the boot instead of silently
+  falling back. The development secret is rejected under `prod`.
+- In `prod`: springdoc and Swagger UI are off, health details are hidden, error messages and
+  stack traces are suppressed in the response, root logging is `WARN`, and
+  `server.forward-headers-strategy=framework` honours the terminating proxy.
+- CORS is an explicit allow-list (`mova.cors.allowed-origins`, empty by default because mobile
+  clients send no `Origin`); no wildcard, no credentials, `Content-Disposition` exposed so the
+  export filename reaches a browser client.
+- `infra/docker-compose.yml` takes the database password from `MOVA_DB_PASSWORD` (compose fails
+  fast when unset; copy `infra/.env.example` to `infra/.env`) and keeps Redis behind the `cache`
+  profile, since nothing needs it yet.
 
 ## Roadmap
 
