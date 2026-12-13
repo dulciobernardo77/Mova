@@ -24,7 +24,7 @@ apps/mova_app ──HTTP/JSON──▶ services/mova-api ──JDBC──▶ Pos
 | identity | accounts, credentials, sessions, refresh-token family | yes |
 | profile | goals, experience, training location, visibility | yes |
 | nutrition | food catalogue, servings, diary, water, targets | catalogue + diary |
-| training | exercise library, plans, sessions, sets | library yes, plans next |
+| training | exercise library, plans, sessions, sets | library + session log, plans next |
 | activity | GPS sessions, splits, route | next |
 | ai | photo/text analysis, resolver, corrections | next |
 | social | follow graph, feed, kudos, comments | later |
@@ -83,6 +83,19 @@ The model never invents macros.
 - Targets are versioned by `effective_from`: setting a target upserts today's row, and reading returns
   the row in force, so historical days keep the target they were lived under.
 
+## Training semantics
+
+- A session is a workout that actually happened: `workout_sessions` (one per user per `clientId`) with
+  ordered `workout_sets` frozen at write time (reps, weight, RPE). Sets reference the catalogue by id;
+  an unknown exercise fails the whole write (`exercise_not_found`) rather than storing an orphan.
+- The idempotency rule is the diary's: `clientId` is unique per user, a replay answers with the stored
+  session, and two simultaneous replays cannot both insert — the loser reads back the winner's row.
+- `setIndex` comes from the list order on the server, so the client never sends a second numbering that
+  could disagree. Volume = Σ reps × kg, rounded to one decimal once, on the server; the client overlay
+  reuses the same rule so the number does not jump after a sync.
+- The day endpoint aggregates `[00:00, 24:00)` `Africa/Luanda` from `startedAt`: a session finished in
+  the gym basement and delivered the next morning still belongs to the day it was performed.
+
 ## Client
 
 - Flutter, feature-first: `features/<context>/{data,presentation}`; shared pieces in `core/` and
@@ -111,6 +124,10 @@ The model never invents macros.
   water on the cached day (`pending_overlay.dart`), resolving each `foodId` from the cached
   catalogue and labelling a never-cached food "Alimento por sincronizar" instead of inventing
   kcal. Deleting a `local:` meal simply removes its queued write.
+- Workouts follow the same pattern: `TrainingApi.logSession` queues with `startedAt` frozen, and
+  `session_overlay.dart` merges the queued sessions into the cached day. The "Hoje" card marks them
+  "por sincronizar" until the queue drains, so finishing a workout offline never reads as "sem treino
+  hoje".
 - Catalogue and training reads fall back to cached pages when the network is gone, and offline
   search filters the cached bootstrap page by name (and muscle group) — data-light by design.
 
