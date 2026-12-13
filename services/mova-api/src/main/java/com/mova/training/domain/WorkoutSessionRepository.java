@@ -25,4 +25,10 @@ public interface WorkoutSessionRepository extends JpaRepository<WorkoutSession, 
             """)
     List<WorkoutSession> findDay(@Param("userId") UUID userId, @Param("from") Instant from,
                                  @Param("to") Instant to);
+
+    /**
+     * How many workouts the user logged since a plan was adopted: the plan rotation advances one
+     * day per session, so a weekend of training moves it forward without waiting for Monday.
+     */
+    long countByUserIdAndStartedAtGreaterThanEqual(UUID userId, Instant since);
 }

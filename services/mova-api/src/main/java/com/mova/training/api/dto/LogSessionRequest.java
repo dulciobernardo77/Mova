@@ -34,6 +34,13 @@ public record LogSessionRequest(
         @Size(max = 400, message = "notes must have at most 400 characters")
         String notes,
 
+        /**
+         * The plan day this workout followed, when the user started it from the plan. Metadata only:
+         * an unknown or stale day never rejects the workout, because the queue may deliver a
+         * session whose plan was replaced while the phone was offline.
+         */
+        UUID planDayId,
+
         @NotEmpty(message = "at least one set is required")
         @Size(max = 100, message = "at most 100 sets per session")
         List<@Valid SetItem> sets) {

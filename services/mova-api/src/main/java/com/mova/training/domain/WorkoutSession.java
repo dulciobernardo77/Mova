@@ -81,6 +81,11 @@ public class WorkoutSession {
         sets.add(set);
     }
 
+    /** Records that the session followed one day of a plan; the service only passes ids it owns. */
+    public void followsPlanDay(UUID planDayId) {
+        this.planDayId = planDayId;
+    }
+
     public UUID getId() {
         return id;
     }

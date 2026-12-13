@@ -10,6 +10,7 @@ import java.util.UUID;
 public record WorkoutSessionView(
         UUID id,
         UUID clientId,
+        UUID planDayId,
         Instant startedAt,
         Instant finishedAt,
         Integer perceivedEffort,
@@ -32,6 +33,7 @@ public record WorkoutSessionView(
         return new WorkoutSessionView(
                 session.getId(),
                 session.getClientId(),
+                session.getPlanDayId(),
                 session.getStartedAt(),
                 session.getFinishedAt(),
                 session.getPerceivedEffort(),

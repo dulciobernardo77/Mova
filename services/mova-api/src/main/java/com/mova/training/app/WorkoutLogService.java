@@ -9,6 +9,7 @@ import com.mova.training.api.dto.SessionDayView;
 import com.mova.training.api.dto.WorkoutSessionView;
 import com.mova.training.domain.Exercise;
 import com.mova.training.domain.ExerciseRepository;
+import com.mova.training.domain.WorkoutPlanDayRepository;
 import com.mova.training.domain.WorkoutSession;
 import com.mova.training.domain.WorkoutSessionRepository;
 import com.mova.training.domain.WorkoutSet;
@@ -46,6 +47,7 @@ public class WorkoutLogService {
 
     private final WorkoutSessionRepository sessions;
     private final ExerciseRepository exercises;
+    private final WorkoutPlanDayRepository planDays;
 
     /**
      * Inserts run in their own transaction so losing the clientId race does not mark the
@@ -55,9 +57,11 @@ public class WorkoutLogService {
 
     public WorkoutLogService(WorkoutSessionRepository sessions,
                              ExerciseRepository exercises,
+                             WorkoutPlanDayRepository planDays,
                              PlatformTransactionManager transactionManager) {
         this.sessions = sessions;
         this.exercises = exercises;
+        this.planDays = planDays;
         this.insert = new TransactionTemplate(transactionManager);
         this.insert.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
@@ -100,6 +104,13 @@ public class WorkoutLogService {
                 request.perceivedEffort(),
                 Text.trimToNull(request.notes()),
                 request.clientId());
+
+        // A stale plan reference must never lose the workout: the queue may deliver a session whose
+        // plan was replaced while the phone was offline, so an unknown day is simply dropped.
+        UUID planDayId = request.planDayId();
+        if (planDayId != null && planDays.existsByIdAndPlanOwnerId(planDayId, userId)) {
+            session.followsPlanDay(planDayId);
+        }
 
         int index = 1;
         for (LogSessionRequest.SetItem item : request.sets()) {
