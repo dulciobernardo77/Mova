@@ -6,6 +6,7 @@ import '../../../core/network/api_exception.dart';
 import '../../../core/offline/offline_context.dart';
 import '../../../core/offline/offline_providers.dart';
 import '../../../core/session/session_controller.dart';
+import 'plan_models.dart';
 import 'session_models.dart';
 import 'session_overlay.dart';
 
@@ -87,6 +88,82 @@ class TrainingApi {
     }
   }
 
+  /// MOVA plans the user can adopt. Cached like the catalogue: the picker opens offline.
+  Future<List<PlanSummary>> plans() async {
+    const name = 'plans';
+
+    try {
+      final response = await _dio.get<List<dynamic>>(plansPath);
+      final data = response.data ?? const <dynamic>[];
+      final offline = _offline;
+      if (offline != null) {
+        await offline.remember(name, <String, dynamic>{'items': data});
+        offline.connectionRestored();
+      }
+      return data
+          .whereType<Map<String, dynamic>>()
+          .map(PlanSummary.fromJson)
+          .toList(growable: false);
+    } on DioException catch (error) {
+      final offline = _offline;
+      if (offline != null && isNetworkFailure(error)) {
+        final cached = await offline.cached(name);
+        if (cached != null) {
+          offline.markOffline();
+          return (cached.payload['items'] as List<dynamic>? ?? const <dynamic>[])
+              .whereType<Map<String, dynamic>>()
+              .map(PlanSummary.fromJson)
+              .toList(growable: false);
+        }
+      }
+      throw ApiException.fromDio(error);
+    }
+  }
+
+  /// The plan being followed, or null when the user has not adopted one yet.
+  ///
+  /// `no_active_plan` is a normal state, not an error: the card offers the picker instead. When the
+  /// network is gone the cached copy answers, so the plan of the day survives the gym basement.
+  Future<ActivePlan?> activePlan() async {
+    const name = 'plan:active';
+
+    try {
+      final response = await _dio.get<Map<String, dynamic>>('$plansPath/active');
+      final payload = response.data ?? const <String, dynamic>{};
+      final offline = _offline;
+      if (offline != null) {
+        await offline.remember(name, payload);
+        offline.connectionRestored();
+      }
+      return ActivePlan.fromJson(payload);
+    } on DioException catch (error) {
+      if (error.response?.statusCode == 404) {
+        return null;
+      }
+      final offline = _offline;
+      if (offline != null && isNetworkFailure(error)) {
+        final cached = await offline.cached(name);
+        if (cached != null) {
+          offline.markOffline();
+          return ActivePlan.fromJson(cached.payload);
+        }
+      }
+      throw ApiException.fromDio(error);
+    }
+  }
+
+  /// Copies a template into the user's private plan. Adoption is a deliberate online action: with
+  /// no network the user gets the error instead of a plan that only exists on this phone.
+  Future<PlanDetail> adoptPlan(String planId) async {
+    try {
+      final response = await _dio.post<Map<String, dynamic>>('$plansPath/$planId/adopt');
+      _offline?.connectionRestored();
+      return PlanDetail.fromJson(response.data ?? const <String, dynamic>{});
+    } on DioException catch (error) {
+      throw ApiException.fromDio(error);
+    }
+  }
+
   /// History of one day with the queued sessions merged in, so a workout finished without
   /// signal stays on screen until the queue drains.
   Future<SessionDay> day({DateTime? date}) async {
@@ -127,12 +204,14 @@ class TrainingApi {
     required List<LogSetItem> sets,
     int? perceivedEffort,
     String? notes,
+    String? planDayId,
     String? clientId,
   }) async {
     final id = clientId ?? newClientId();
     final startedAt = DateTime.now();
     final body = <String, dynamic>{
       'clientId': id,
+      if (planDayId != null) 'planDayId': planDayId,
       if (perceivedEffort != null) 'perceivedEffort': perceivedEffort,
       if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
       'sets': sets.map((item) => item.toJson()).toList(growable: false),
@@ -156,6 +235,7 @@ class TrainingApi {
           sets: sets,
           perceivedEffort: perceivedEffort,
           notes: notes?.trim(),
+          planDayId: planDayId,
         );
       }
       throw ApiException.fromDio(error);

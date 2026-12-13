@@ -62,6 +62,7 @@ class WorkoutSessionLog {
     this.finishedAt,
     this.perceivedEffort,
     this.notes,
+    this.planDayId,
     required this.setCount,
     required this.totalReps,
     required this.volumeKg,
@@ -74,6 +75,10 @@ class WorkoutSessionLog {
   final DateTime? finishedAt;
   final int? perceivedEffort;
   final String? notes;
+
+  /// The plan day the session was started from; null for an ad-hoc workout, and also for a queued
+  /// session whose plan day the server dropped as stale.
+  final String? planDayId;
   final int setCount;
   final int totalReps;
   final double volumeKg;
@@ -96,6 +101,7 @@ class WorkoutSessionLog {
           : DateTime.parse(json['finishedAt'] as String).toLocal(),
       perceivedEffort: (json['perceivedEffort'] as num?)?.toInt(),
       notes: json['notes'] as String?,
+      planDayId: json['planDayId'] as String?,
       setCount: (json['setCount'] as num?)?.toInt() ?? sets.length,
       totalReps: (json['totalReps'] as num?)?.toInt() ?? 0,
       volumeKg: (json['volumeKg'] as num?)?.toDouble() ?? 0,
@@ -111,6 +117,7 @@ class WorkoutSessionLog {
     required List<LogSetItem> sets,
     int? perceivedEffort,
     String? notes,
+    String? planDayId,
   }) {
     var totalReps = 0;
     var volume = 0.0;
@@ -135,6 +142,7 @@ class WorkoutSessionLog {
       startedAt: startedAt,
       perceivedEffort: perceivedEffort,
       notes: notes,
+      planDayId: planDayId,
       setCount: logged.length,
       totalReps: totalReps,
       volumeKg: round1(volume),
