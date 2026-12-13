@@ -1,10 +1,13 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/ids.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../core/offline/offline_context.dart';
 import '../../../core/offline/offline_providers.dart';
 import '../../../core/session/session_controller.dart';
+import 'session_models.dart';
+import 'session_overlay.dart';
 
 class Exercise {
   const Exercise({
@@ -82,6 +85,89 @@ class TrainingApi {
       }
       throw ApiException.fromDio(error);
     }
+  }
+
+  /// History of one day with the queued sessions merged in, so a workout finished without
+  /// signal stays on screen until the queue drains.
+  Future<SessionDay> day({DateTime? date}) async {
+    final target = date ?? DateTime.now();
+    final name = 'sessions:${isoDate(target)}';
+
+    try {
+      final response = await _dio.get<Map<String, dynamic>>(
+        sessionsPath,
+        queryParameters: <String, dynamic>{
+          if (date != null) 'date': isoDate(date),
+        },
+      );
+      final payload = response.data ?? const <String, dynamic>{};
+      final offline = _offline;
+      if (offline != null) {
+        await offline.remember(name, payload);
+        offline.connectionRestored();
+      }
+      return await _withPending(SessionDay.fromJson(payload));
+    } on DioException catch (error) {
+      final offline = _offline;
+      if (offline != null && isNetworkFailure(error)) {
+        final cached = await offline.cached(name);
+        if (cached != null) {
+          offline.markOffline();
+          return _withPending(SessionDay.fromJson(cached.payload));
+        }
+      }
+      throw ApiException.fromDio(error);
+    }
+  }
+
+  /// Logs a performed workout. With no network the write goes to the outbox and comes back as a
+  /// `local:` session; `startedAt` is frozen at queue time so a replay lands on the day the user
+  /// trained, not the day signal returned.
+  Future<WorkoutSessionLog> logSession({
+    required List<LogSetItem> sets,
+    int? perceivedEffort,
+    String? notes,
+    String? clientId,
+  }) async {
+    final id = clientId ?? newClientId();
+    final startedAt = DateTime.now();
+    final body = <String, dynamic>{
+      'clientId': id,
+      if (perceivedEffort != null) 'perceivedEffort': perceivedEffort,
+      if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
+      'sets': sets.map((item) => item.toJson()).toList(growable: false),
+    };
+
+    try {
+      final response = await _dio.post<Map<String, dynamic>>(sessionsPath, data: body);
+      _offline?.connectionRestored();
+      return WorkoutSessionLog.fromJson(response.data ?? const <String, dynamic>{});
+    } on DioException catch (error) {
+      final offline = _offline;
+      if (offline != null && isNetworkFailure(error)) {
+        await offline.enqueue(
+          clientId: id,
+          path: sessionsPath,
+          body: <String, dynamic>{...body, 'startedAt': startedAt.toUtc().toIso8601String()},
+        );
+        return WorkoutSessionLog.queued(
+          clientId: id,
+          startedAt: startedAt,
+          sets: sets,
+          perceivedEffort: perceivedEffort,
+          notes: notes?.trim(),
+        );
+      }
+      throw ApiException.fromDio(error);
+    }
+  }
+
+  Future<SessionDay> _withPending(SessionDay base) async {
+    final offline = _offline;
+    if (offline == null) {
+      return base;
+    }
+    return withPendingSessions(base, await offline.pending());
   }
 
   Future<List<Exercise>?> _cachedSearch(
