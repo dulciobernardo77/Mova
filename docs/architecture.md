@@ -24,7 +24,7 @@ apps/mova_app ──HTTP/JSON──▶ services/mova-api ──JDBC──▶ Pos
 | identity | accounts, credentials, sessions, refresh-token family | yes |
 | profile | goals, experience, training location, visibility | yes |
 | nutrition | food catalogue, servings, diary, water, targets | catalogue + diary |
-| training | exercise library, plans, sessions, sets | library + session log, plans next |
+| training | exercise library, plans, sessions, sets | library, plans, session log |
 | activity | GPS sessions, splits, route | next |
 | ai | photo/text analysis, resolver, corrections | next |
 | social | follow graph, feed, kudos, comments | later |
@@ -95,6 +95,17 @@ The model never invents macros.
   reuses the same rule so the number does not jump after a sync.
 - The day endpoint aggregates `[00:00, 24:00)` `Africa/Luanda` from `startedAt`: a session finished in
   the gym basement and delivered the next morning still belongs to the day it was performed.
+- Plans are a rotation of days, each with ordered exercises (sets, rep range, rest — no load: weight
+  is earned in the session). MOVA templates are rows with `owner_id` null and `is_template` true;
+  adopting one writes a private copy owned by the user, so editorial changes never rewrite what
+  somebody is training. A retried adopt is idempotent on the template title and returns the copy
+  that already exists.
+- The rotation is driven by the workout log, not the calendar: `nextDayIndex` is how many sessions
+  the user logged since adoption modulo the number of days, so three workouts in a weekend advance
+  three days and a skipped week advances none.
+- `planDayId` on a session is metadata: a stale or unknown reference is dropped (`null` in the view)
+  rather than rejecting the write, because the offline queue may deliver a session whose plan was
+  replaced — losing the whole workout would be worse than losing the link to the day.
 
 ## Client
 
@@ -108,9 +119,9 @@ The model never invents macros.
   - `LocalStore` abstracts persistence (`shared_preferences` wired in `main.dart`; `MemoryStore` is
     the default, so widget tests never touch platform channels).
   - `JsonCache` keeps the last successful response per user per name (`day:<ISO>`, `food:<id>`,
-    `catalogue::<page>`, `me`) with a 12 h freshness hint. While offline, a hit renders the screen
-    and a miss surfaces the normal error. The user id is part of every key, so caches cannot leak
-    between accounts; logout flushes the queue, then clears that user's cache.
+    `catalogue::<page>`, `plan:active`, `plans`, `me`) with a 12 h freshness hint. While offline, a
+    hit renders the screen and a miss surfaces the normal error. The user id is part of every key, so
+    caches cannot leak between accounts; logout flushes the queue, then clears that user's cache.
   - `Outbox` is a durable per-user FIFO of `PendingWrite` (method, path, body, createdAt). Writes
     are queued with the same `clientId` the server dedupes on, and `loggedAt` is frozen at queue
     time so a replay hours later still lands on the day the user ate.
