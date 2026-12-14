@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../design_system/brand.dart';
 import '../../../design_system/mova_theme.dart';
 import '../../../design_system/widgets.dart';
 
@@ -19,7 +20,7 @@ class WelcomePage extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               const Spacer(),
-              const _BrandMark(),
+              const MovaLogo(),
               const SizedBox(height: 26),
               Text(
                 'Treina. Come.\nEvolui.',
@@ -65,41 +66,3 @@ class WelcomePage extends StatelessWidget {
   }
 }
 
-class _BrandMark extends StatelessWidget {
-  const _BrandMark();
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: <Widget>[
-        Container(
-          height: 46,
-          width: 46,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: MovaColors.lime,
-            borderRadius: BorderRadius.circular(14),
-          ),
-          child: const Text(
-            'M',
-            style: TextStyle(
-              color: MovaColors.ink,
-              fontSize: 24,
-              fontWeight: FontWeight.w900,
-              letterSpacing: -1,
-            ),
-          ),
-        ),
-        const SizedBox(width: 12),
-        const Text(
-          'MOVA',
-          style: TextStyle(
-            fontSize: 22,
-            fontWeight: FontWeight.w900,
-            letterSpacing: 3.2,
-          ),
-        ),
-      ],
-    );
-  }
-}
