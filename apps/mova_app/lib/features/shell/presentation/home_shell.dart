@@ -4,7 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../../design_system/mova_theme.dart';
 import 'sync_banner.dart';
 
-/// App shell: five branches (Hoje, Treinos, Nutrição, Atividade, Perfil).
+/// App shell: five branches (Hoje, Treinos, Nutrição, Comunidade, Perfil).
 ///
 /// Each branch keeps its own navigation state, so switching tabs does not reset
 /// scroll position or in-flight searches.
@@ -48,9 +48,9 @@ class HomeShell extends StatelessWidget {
             label: 'Nutrição',
           ),
           NavigationDestination(
-            icon: Icon(Icons.directions_run_outlined),
-            selectedIcon: Icon(Icons.directions_run, color: MovaColors.lime),
-            label: 'Atividade',
+            icon: Icon(Icons.people_outline),
+            selectedIcon: Icon(Icons.people, color: MovaColors.lime),
+            label: 'Comunidade',
           ),
           NavigationDestination(
             icon: Icon(Icons.person_outline),

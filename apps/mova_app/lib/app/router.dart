@@ -5,7 +5,6 @@ import 'package:go_router/go_router.dart';
 import '../core/session/session.dart';
 import '../core/session/session_controller.dart';
 import '../design_system/mova_theme.dart';
-import '../features/activity/presentation/activity_page.dart';
 import '../features/auth/presentation/login_page.dart';
 import '../features/auth/presentation/register_page.dart';
 import '../features/auth/presentation/welcome_page.dart';
@@ -13,6 +12,7 @@ import '../features/home/presentation/home_page.dart';
 import '../features/nutrition/presentation/nutrition_page.dart';
 import '../features/profile/presentation/profile_page.dart';
 import '../features/shell/presentation/home_shell.dart';
+import '../features/social/presentation/social_page.dart';
 import '../features/training/presentation/training_page.dart';
 
 const Set<String> _authPaths = <String>{'/welcome', '/login', '/register'};
@@ -85,8 +85,8 @@ final routerProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(
             routes: <RouteBase>[
               GoRoute(
-                path: '/app/activity',
-                builder: (context, state) => const ActivityPage(),
+                path: '/app/feed',
+                builder: (context, state) => const SocialPage(),
               ),
             ],
           ),
