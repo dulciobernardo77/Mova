@@ -1,9 +1,11 @@
 package com.mova.training.domain;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
@@ -31,4 +33,19 @@ public interface WorkoutSessionRepository extends JpaRepository<WorkoutSession, 
      * day per session, so a weekend of training moves it forward without waiting for Monday.
      */
     long countByUserIdAndStartedAtGreaterThanEqual(UUID userId, Instant since);
+
+    /**
+     * The social feed: workouts of the given authors, newest first. The sets are left lazy and
+     * batched by the entity (see {@link WorkoutSession#getSets()}), because a fetch join over a
+     * collection cannot be combined with a row limit.
+     */
+    @Query("""
+            select s from WorkoutSession s
+            where s.userId in :authorIds
+              and s.startedAt < :before
+            order by s.startedAt desc
+            """)
+    List<WorkoutSession> findFeed(@Param("authorIds") Collection<UUID> authorIds,
+                                  @Param("before") Instant before,
+                                  Pageable pageable);
 }

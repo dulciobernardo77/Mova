@@ -12,6 +12,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import org.hibernate.annotations.BatchSize;
 
 /**
  * One workout the user performed, with its sets.
@@ -57,6 +58,11 @@ public class WorkoutSession {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    /**
+     * Batched on first touch: the feed reads many sessions at once and one query per session would
+     * punish the page, while a fetch join would break the feed's row limit.
+     */
+    @BatchSize(size = 50)
     @OneToMany(mappedBy = "session", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
     private List<WorkoutSet> sets = new ArrayList<>();
 
