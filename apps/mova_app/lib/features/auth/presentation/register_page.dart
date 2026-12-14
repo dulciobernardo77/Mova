@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/network/api_exception.dart';
 import '../../../core/session/session_controller.dart';
+import '../../../design_system/brand.dart';
 import '../../../design_system/mova_theme.dart';
 import '../../../design_system/widgets.dart';
 import '../data/auth_api.dart';
@@ -79,6 +80,8 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
+                const MovaMark(),
+                const SizedBox(height: 20),
                 Text(
                   'Cria a tua\nconta MOVA',
                   style: Theme.of(context).textTheme.headlineMedium?.copyWith(height: 1.05),
