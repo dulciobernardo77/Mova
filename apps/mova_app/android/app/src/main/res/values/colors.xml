@@ -3,4 +3,6 @@
     <!-- MOVA identity: black canvas, lime accent. -->
     <color name="mova_black">#0A0A0A</color>
     <color name="mova_lime">#C7F436</color>
+    <!-- Plate behind the adaptive launcher icon; keeps the mark on brand black. -->
+    <color name="ic_launcher_background">#0A0A0A</color>
 </resources>
