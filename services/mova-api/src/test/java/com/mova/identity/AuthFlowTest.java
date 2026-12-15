@@ -8,6 +8,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -77,6 +84,121 @@ class AuthFlowTest {
                         .content("{\"refreshToken\":\"" + refreshToken + "\"}"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("refresh_token_reused"));
+
+        // The family revocation must have been committed, not rolled back with the 401.
+        mockMvc.perform(post("/api/v1/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"refreshToken\":\"" + rotatedRefresh + "\"}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("refresh_token_reused"));
+    }
+
+    @Test
+    void reuseRevokesOnlyTheAffectedSessionFamily() throws Exception {
+        String email = "familias@mova.ao";
+        JsonNode first = register(email, "Familias");
+        String refreshA = first.path("tokens").path("refreshToken").asText();
+
+        // A second login (another device) starts an independent family.
+        String loginResponse = mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"" + email + "\",\"password\":\"SenhaForte123\"}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String refreshB = objectMapper.readTree(loginResponse)
+                .path("tokens").path("refreshToken").asText();
+
+        String rotatedA = rotate(refreshA);
+
+        // Replaying the rotated token of family A kills A, but not the other device.
+        mockMvc.perform(post("/api/v1/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"refreshToken\":\"" + refreshA + "\"}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("refresh_token_reused"));
+
+        mockMvc.perform(post("/api/v1/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"refreshToken\":\"" + rotatedA + "\"}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("refresh_token_reused"));
+
+        rotate(refreshB);
+    }
+
+    @Test
+    void concurrentRefreshesOfTheSameTokenIssueAtMostOneSession() throws Exception {
+        String refresh = register("concorrente@mova.ao", "Concorrente")
+                .path("tokens").path("refreshToken").asText();
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            List<Future<JsonNode>> futures = new ArrayList<>();
+            for (int i = 0; i < 2; i++) {
+                futures.add(pool.submit(() -> {
+                    start.await(5, TimeUnit.SECONDS);
+                    String response = mockMvc.perform(post("/api/v1/auth/refresh")
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"refreshToken\":\"" + refresh + "\"}"))
+                            .andReturn().getResponse().getContentAsString();
+                    return objectMapper.readTree(response);
+                }));
+            }
+            start.countDown();
+
+            int ok = 0;
+            int reused = 0;
+            String winnerRefresh = null;
+            for (Future<JsonNode> future : futures) {
+                JsonNode body = future.get(20, TimeUnit.SECONDS);
+                if (body.hasNonNull("tokens")) {
+                    ok++;
+                    winnerRefresh = body.path("tokens").path("refreshToken").asText();
+                } else if ("refresh_token_reused".equals(body.path("code").asText())) {
+                    reused++;
+                }
+            }
+            assertThat(ok).isEqualTo(1);
+            assertThat(reused).isEqualTo(1);
+            assertThat(winnerRefresh).isNotBlank();
+
+            // The concurrent replay is treated as reuse, so the winning token is revoked too.
+            mockMvc.perform(post("/api/v1/auth/refresh")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"refreshToken\":\"" + winnerRefresh + "\"}"))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.code").value("refresh_token_reused"));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void logoutRevokesOnlyThePresentedToken() throws Exception {
+        String email = "saida@mova.ao";
+        JsonNode first = register(email, "Saida");
+        String refreshA = first.path("tokens").path("refreshToken").asText();
+
+        String loginResponse = mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"" + email + "\",\"password\":\"SenhaForte123\"}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String refreshB = objectMapper.readTree(loginResponse)
+                .path("tokens").path("refreshToken").asText();
+
+        mockMvc.perform(post("/api/v1/auth/logout")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"refreshToken\":\"" + refreshB + "\"}"))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(post("/api/v1/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"refreshToken\":\"" + refreshB + "\"}"))
+                .andExpect(status().isUnauthorized());
+
+        rotate(refreshA);
     }
 
     @Test
@@ -102,6 +224,26 @@ class AuthFlowTest {
         mockMvc.perform(get("/api/v1/nao-existe").header("Authorization", "Bearer " + token))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("not_found"));
+    }
+
+    private JsonNode register(String email, String displayName) throws Exception {
+        String body = """
+                {"email":"%s","password":"SenhaForte123","displayName":"%s"}
+                """.formatted(email, displayName);
+        String response = mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        return objectMapper.readTree(response);
+    }
+
+    private String rotate(String refreshToken) throws Exception {
+        String response = mockMvc.perform(post("/api/v1/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"refreshToken\":\"" + refreshToken + "\"}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        return objectMapper.readTree(response).path("tokens").path("refreshToken").asText();
     }
 
     @Test
