@@ -20,6 +20,18 @@ final bareDioProvider = Provider<Dio>((ref) {
   return dio;
 });
 
+/// What a refresh attempt achieved, so the interceptor can react without guessing.
+enum RefreshOutcome {
+  /// A new access token is in place: the failed request can be replayed.
+  rotated,
+
+  /// The server definitively rejected the refresh token: the session is gone.
+  expired,
+
+  /// The phone or the server could not be reached: keep the session and retry later.
+  unavailable,
+}
+
 /// Attaches the bearer token and transparently refreshes it once on a 401.
 ///
 /// Concurrent 401s share a single refresh (single-flight) because the backend rotates refresh
@@ -32,13 +44,13 @@ class AuthInterceptor extends Interceptor {
   }) : _retryClient = retryClient;
 
   final String? Function() readAccessToken;
-  final Future<bool> Function() refreshSession;
+  final Future<RefreshOutcome> Function() refreshSession;
 
   /// Same base options as the intercepted client, without interceptors: replayed requests
   /// must not re-enter this interceptor.
   final Dio _retryClient;
 
-  Future<bool>? _refreshing;
+  Future<RefreshOutcome>? _refreshing;
 
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
@@ -57,14 +69,49 @@ class AuthInterceptor extends Interceptor {
       return;
     }
 
-    final refreshed = await (_refreshing ??=
-        refreshSession().whenComplete(() => _refreshing = null));
-
-    if (!refreshed) {
-      handler.next(err);
+    // Another request may already have rotated the token while this one was in flight:
+    // replay straight away instead of rotating a second time.
+    final sentToken = _bearerToken(err.requestOptions);
+    final currentToken = readAccessToken();
+    if (currentToken != null &&
+        currentToken.isNotEmpty &&
+        sentToken != null &&
+        sentToken != currentToken) {
+      await _retry(err, handler);
       return;
     }
 
+    final outcome = await (_refreshing ??=
+        refreshSession().whenComplete(() => _refreshing = null));
+
+    switch (outcome) {
+      case RefreshOutcome.rotated:
+        await _retry(err, handler);
+      case RefreshOutcome.expired:
+        handler.next(err);
+      case RefreshOutcome.unavailable:
+        // The session is still valid; only the network is not. Surface the failure as a
+        // connection error so every API falls back to its cache or queues the write.
+        handler.next(DioException(
+          requestOptions: err.requestOptions,
+          type: DioExceptionType.connectionError,
+          message: 'Sem ligação ao servidor. Verifica a tua internet e tenta de novo.',
+        ));
+    }
+  }
+
+  String? _bearerToken(RequestOptions options) {
+    final header = options.headers['Authorization'];
+    if (header is String && header.startsWith('Bearer ')) {
+      return header.substring('Bearer '.length);
+    }
+    return null;
+  }
+
+  Future<void> _retry(
+    DioException err,
+    ErrorInterceptorHandler handler,
+  ) async {
     try {
       final token = readAccessToken() ?? '';
       final options = err.requestOptions
