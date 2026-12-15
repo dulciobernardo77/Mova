@@ -57,8 +57,8 @@ public class RefreshToken {
     public void revoke(Instant now, UUID replacementId) {
         if (this.revokedAt == null) {
             this.revokedAt = now;
+            this.replacedBy = replacementId;
         }
-        this.replacedBy = replacementId;
     }
 
     public boolean isUsableAt(Instant now) {
@@ -79,5 +79,9 @@ public class RefreshToken {
 
     public Instant getRevokedAt() {
         return revokedAt;
+    }
+
+    public UUID getReplacedBy() {
+        return replacedBy;
     }
 }
