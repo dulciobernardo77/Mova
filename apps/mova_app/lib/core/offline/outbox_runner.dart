@@ -11,6 +11,7 @@ class FlushResult {
     required this.dropped,
     required this.remaining,
     required this.offline,
+    this.lastRejection,
   });
 
   static const FlushResult idle =
@@ -20,6 +21,9 @@ class FlushResult {
 
   /// Writes the server will never accept (validation, already-deleted target).
   final int dropped;
+
+  /// Message of the last rejected write, so the UI can tell the user why it was dropped.
+  final String? lastRejection;
 
   final int remaining;
 
@@ -42,6 +46,7 @@ class OutboxRunner {
   Future<FlushResult> flush() async {
     var sent = 0;
     var dropped = 0;
+    String? lastRejection;
 
     for (final write in await outbox.all()) {
       try {
@@ -55,11 +60,13 @@ class OutboxRunner {
             dropped: dropped,
             remaining: await outbox.count(),
             offline: true,
+            lastRejection: lastRejection,
           );
         }
         if (_isPermanent(error)) {
           await outbox.remove(write.clientId);
           dropped += 1;
+          lastRejection = error.message;
           continue;
         }
         // Session expired or the server is unhealthy: keep everything and try later.
@@ -69,6 +76,7 @@ class OutboxRunner {
           dropped: dropped,
           remaining: await outbox.count(),
           offline: false,
+          lastRejection: lastRejection,
         );
       }
     }
@@ -78,6 +86,7 @@ class OutboxRunner {
       dropped: dropped,
       remaining: await outbox.count(),
       offline: false,
+      lastRejection: lastRejection,
     );
   }
 

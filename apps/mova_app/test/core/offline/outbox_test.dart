@@ -121,6 +121,7 @@ void main() {
       expect(result.dropped, 1);
       expect(result.sent, 1);
       expect(result.remaining, 0);
+      expect(result.lastRejection, 'kcal out of range');
     });
 
     test('keeps the queue when the session expired', () async {

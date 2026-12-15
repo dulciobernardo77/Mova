@@ -13,6 +13,8 @@ class SyncState {
     this.flushing = false,
     this.lastSyncAt,
     this.lastError,
+    this.rejected = 0,
+    this.lastRejection,
   });
 
   final bool online;
@@ -27,10 +29,18 @@ class SyncState {
 
   final String? lastError;
 
+  /// Writes dropped because the server rejected them; the user must be told, not guess.
+  final int rejected;
+
+  /// Why the last rejected write was dropped, straight from the server envelope.
+  final String? lastRejection;
+
   bool get hasPending => pending > 0;
 
-  /// The banner is only worth screen space when something is wrong or waiting.
-  bool get needsAttention => !online || hasPending;
+  bool get hasRejected => rejected > 0;
+
+  /// The banner is only worth screen space when something is wrong, rejected or waiting.
+  bool get needsAttention => !online || hasPending || hasRejected;
 }
 
 /// Owns the network story of the app: whether the last call reached the server, how many
@@ -105,6 +115,9 @@ class SyncController extends StateNotifier<SyncState> {
           flushing: false,
           lastSyncAt: result.offline ? state.lastSyncAt : _clock(),
           lastError: null,
+          rejected: state.rejected + result.dropped,
+          lastRejection:
+              result.dropped > 0 ? result.lastRejection : state.lastRejection,
         );
       }
       return result;
@@ -114,6 +127,20 @@ class SyncController extends StateNotifier<SyncState> {
       }
       return FlushResult.idle;
     }
+  }
+
+  /// Acknowledges the rejection notice so the banner can disappear.
+  void dismissRejection() {
+    if (!mounted || !state.hasRejected) {
+      return;
+    }
+    state = SyncState(
+      online: state.online,
+      pending: state.pending,
+      flushing: state.flushing,
+      lastSyncAt: state.lastSyncAt,
+      lastError: state.lastError,
+    );
   }
 
   void reportOnline() {
@@ -152,6 +179,8 @@ class SyncController extends StateNotifier<SyncState> {
       flushing: flushing ?? state.flushing,
       lastSyncAt: state.lastSyncAt,
       lastError: lastError ?? state.lastError,
+      rejected: state.rejected,
+      lastRejection: state.lastRejection,
     );
   }
 
