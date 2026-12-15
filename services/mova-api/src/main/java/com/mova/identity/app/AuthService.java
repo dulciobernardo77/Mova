@@ -16,6 +16,7 @@ import com.mova.identity.events.UserRegisteredEvent;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Locale;
+import java.util.UUID;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -96,20 +97,26 @@ public class AuthService {
         return issueSession(user, null, clock.instant());
     }
 
-    @Transactional
+    /**
+     * Rotates the refresh token. The lookup takes a row lock so two simultaneous calls with
+     * the same token cannot both succeed; the second one sees it revoked and triggers reuse
+     * detection. Reuse detection revokes the descendants of that token and must commit even
+     * though the caller receives 401, hence {@code noRollbackFor}.
+     */
+    @Transactional(noRollbackFor = RefreshTokenReusedException.class)
     public AuthResponse refresh(String rawRefreshToken) {
         String hash = JwtService.hash(rawRefreshToken);
-        RefreshToken stored = refreshTokens.findByTokenHash(hash)
+        RefreshToken stored = refreshTokens.findByTokenHashForUpdate(hash)
                 .orElseThrow(() -> ApiException.unauthorized(
                         "invalid_refresh_token", "Refresh token is not valid"));
 
         Instant now = clock.instant();
 
         if (stored.getRevokedAt() != null) {
-            // A rotated token was presented again: assume the token leaked and kill the family.
-            refreshTokens.revokeAllActive(stored.getUserId(), now);
-            throw ApiException.unauthorized(
-                    "refresh_token_reused", "Session expired. Please sign in again.");
+            // A rotated token was presented again: assume the token leaked and kill the
+            // session family (the chain of replacements issued from this token).
+            revokeFamily(stored, now);
+            throw new RefreshTokenReusedException();
         }
         if (!stored.isUsableAt(now)) {
             throw ApiException.unauthorized(
@@ -127,6 +134,23 @@ public class AuthService {
     public void logout(String rawRefreshToken) {
         refreshTokens.findByTokenHash(JwtService.hash(rawRefreshToken))
                 .ifPresent(token -> token.revoke(clock.instant(), null));
+    }
+
+    /**
+     * Revokes every still-active token that descends from {@code root} through the
+     * {@code replaced_by} chain, leaving other sessions of the same user untouched.
+     */
+    private void revokeFamily(RefreshToken root, Instant now) {
+        UUID nextId = root.getReplacedBy();
+        while (nextId != null) {
+            RefreshToken next = refreshTokens.findById(nextId).orElse(null);
+            if (next == null) {
+                return;
+            }
+            UUID following = next.getReplacedBy();
+            next.revoke(now, following);
+            nextId = following;
+        }
     }
 
     private AuthResponse issueSession(User user, RefreshToken current, Instant now) {
