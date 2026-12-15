@@ -5,14 +5,18 @@ import '../network/api_client.dart';
 import 'session.dart';
 import 'session_store.dart';
 
-/// Owns the authenticated session: restore, adopt, refresh (single-flight on the interceptor
-/// side) and logout. Everything else in the app reads the session from here.
+/// Owns the authenticated session: restore, adopt, refresh and logout. Everything else in
+/// the app reads the session from here.
 class SessionController extends StateNotifier<Session?> {
   SessionController(this._store, this._dio, {Session? initial})
       : super(initial);
 
   final SessionStore _store;
   final Dio _dio;
+
+  /// Shared by every caller so simultaneous 401s never send two refresh requests: the
+  /// backend rotates refresh tokens and treats a replay as theft.
+  Future<RefreshOutcome>? _refreshing;
 
   Future<void> adopt(Session session) async {
     state = session;
@@ -24,11 +28,25 @@ class SessionController extends StateNotifier<Session?> {
     await _store.clear();
   }
 
-  /// Rotates the refresh token. Returns false when the session is gone for good.
-  Future<bool> refresh() async {
+  /// Rotates the refresh token (single-flight).
+  ///
+  /// Only a definitive rejection from the server ends the session. A lost connection, a
+  /// timeout or a 5xx is temporary: the stored session is preserved so the next attempt
+  /// (or the next app launch) can still use it.
+  Future<RefreshOutcome> refresh() {
+    final inFlight = _refreshing;
+    if (inFlight != null) {
+      return inFlight;
+    }
+    final attempt = _performRefresh().whenComplete(() => _refreshing = null);
+    _refreshing = attempt;
+    return attempt;
+  }
+
+  Future<RefreshOutcome> _performRefresh() async {
     final current = state;
     if (current == null) {
-      return false;
+      return RefreshOutcome.expired;
     }
     try {
       final response = await _dio.post<Map<String, dynamic>>(
@@ -37,14 +55,25 @@ class SessionController extends StateNotifier<Session?> {
       );
       final payload = response.data;
       if (payload == null) {
-        return false;
+        return RefreshOutcome.unavailable;
       }
       await adopt(Session.fromAuthPayload(payload));
-      return true;
-    } on DioException {
-      await forceLogout();
-      return false;
+      return RefreshOutcome.rotated;
+    } on DioException catch (error) {
+      if (_isDefinitiveRejection(error)) {
+        await forceLogout();
+        return RefreshOutcome.expired;
+      }
+      return RefreshOutcome.unavailable;
+    } on FormatException {
+      // A malformed response is a server problem, not proof the session is invalid.
+      return RefreshOutcome.unavailable;
     }
+  }
+
+  bool _isDefinitiveRejection(DioException error) {
+    final status = error.response?.statusCode;
+    return status == 400 || status == 401 || status == 403;
   }
 
   Future<void> logout() async {

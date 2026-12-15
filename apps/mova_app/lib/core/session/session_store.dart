@@ -17,7 +17,13 @@ class SessionStore {
 
   Future<Session?> restore() async {
     final raw = await _storage.read(key: _key);
-    _cached = Session.decode(raw);
+    try {
+      _cached = Session.decode(raw);
+    } catch (_) {
+      // A corrupted or outdated payload must not crash startup: drop it and ask to sign in.
+      _cached = null;
+      await _storage.delete(key: _key);
+    }
     return _cached;
   }
 
