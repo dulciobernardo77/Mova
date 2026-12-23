@@ -87,8 +87,10 @@ class AuthInterceptor extends Interceptor {
     switch (outcome) {
       case RefreshOutcome.rotated:
         await _retry(err, handler);
+        return;
       case RefreshOutcome.expired:
         handler.next(err);
+        return;
       case RefreshOutcome.unavailable:
         // The session is still valid; only the network is not. Surface the failure as a
         // connection error so every API falls back to its cache or queues the write.
@@ -97,6 +99,7 @@ class AuthInterceptor extends Interceptor {
           type: DioExceptionType.connectionError,
           message: 'Sem ligação ao servidor. Verifica a tua internet e tenta de novo.',
         ));
+        return;
     }
   }
 
