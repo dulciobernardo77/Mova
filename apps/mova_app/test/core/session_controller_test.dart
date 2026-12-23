@@ -267,4 +267,155 @@ void main() {
     expect(refreshAdapter.calls, 1);
     expect(controller.state!.accessToken, 'access-new');
   });
+
+  test('a valid refresh replays the original request exactly once', () async {
+    final store = _MemorySessionStore();
+    final refreshAdapter = _Adapter(
+      (options) async => _json(200, _rotatedPayload()),
+    );
+    final apiAdapter = _Adapter((options) async {
+      if (options.headers['Authorization'] == 'Bearer access-new') {
+        return _json(200, <String, dynamic>{'ok': true});
+      }
+      return _json(401, <String, dynamic>{'code': 'unauthorized'});
+    });
+    final controller = SessionController(
+      store,
+      _dio(refreshAdapter),
+      initial: _session(),
+    );
+    final dio = _dio(apiAdapter);
+    dio.interceptors.add(
+      AuthInterceptor(
+        readAccessToken: () => controller.state?.accessToken,
+        refreshSession: controller.refresh,
+        retryClient: _dio(apiAdapter),
+      ),
+    );
+
+    final response = await dio.get<Map<String, dynamic>>('/api/v1/me');
+
+    expect(response.statusCode, 200);
+    expect(response.data!['ok'], isTrue);
+    expect(refreshAdapter.calls, 1);
+    expect(apiAdapter.calls, 2);
+    expect(controller.state!.accessToken, 'access-new');
+  });
+
+  test('an invalid session propagates the 401 without replaying', () async {
+    final store = _MemorySessionStore();
+    final refreshAdapter = _Adapter(
+      (options) async => _json(
+        401,
+        <String, dynamic>{
+          'code': 'refresh_token_reused',
+          'message': 'Session expired. Please sign in again.',
+        },
+      ),
+    );
+    final apiAdapter = _Adapter(
+      (options) async => _json(401, <String, dynamic>{'code': 'unauthorized'}),
+    );
+    final controller = SessionController(
+      store,
+      _dio(refreshAdapter),
+      initial: _session(),
+    );
+    final dio = _dio(apiAdapter);
+    dio.interceptors.add(
+      AuthInterceptor(
+        readAccessToken: () => controller.state?.accessToken,
+        refreshSession: controller.refresh,
+        retryClient: _dio(apiAdapter),
+      ),
+    );
+
+    Object? failure;
+    try {
+      await dio.get<Map<String, dynamic>>('/api/v1/me');
+    } catch (error) {
+      failure = error;
+    }
+
+    expect(failure, isA<DioException>());
+    expect((failure as DioException).response?.statusCode, 401);
+    expect(apiAdapter.calls, 1);
+    expect(refreshAdapter.calls, 1);
+    expect(controller.state, isNull);
+    expect(store.clears, 1);
+  });
+
+  test('a 5xx during refresh surfaces as offline without replaying', () async {
+    final store = _MemorySessionStore();
+    final refreshAdapter = _Adapter(
+      (options) async => _json(503, <String, dynamic>{'code': 'unavailable'}),
+    );
+    final apiAdapter = _Adapter(
+      (options) async => _json(401, <String, dynamic>{'code': 'unauthorized'}),
+    );
+    final controller = SessionController(
+      store,
+      _dio(refreshAdapter),
+      initial: _session(),
+    );
+    final dio = _dio(apiAdapter);
+    dio.interceptors.add(
+      AuthInterceptor(
+        readAccessToken: () => controller.state?.accessToken,
+        refreshSession: controller.refresh,
+        retryClient: _dio(apiAdapter),
+      ),
+    );
+
+    Object? failure;
+    try {
+      await dio.get<Map<String, dynamic>>('/api/v1/me');
+    } catch (error) {
+      failure = error;
+    }
+
+    expect(failure, isA<DioException>());
+    expect(isNetworkFailure(failure!), isTrue);
+    expect(ApiException.fromDio(failure as DioException).isOffline, isTrue);
+    expect(apiAdapter.calls, 1);
+    expect(refreshAdapter.calls, 1);
+    expect(controller.state, isNotNull);
+    expect(store.clears, 0);
+  });
+
+  test('a replay that still returns 401 is not retried a second time',
+      () async {
+    final store = _MemorySessionStore();
+    final refreshAdapter = _Adapter(
+      (options) async => _json(200, _rotatedPayload()),
+    );
+    final apiAdapter = _Adapter(
+      (options) async => _json(401, <String, dynamic>{'code': 'unauthorized'}),
+    );
+    final controller = SessionController(
+      store,
+      _dio(refreshAdapter),
+      initial: _session(),
+    );
+    final dio = _dio(apiAdapter);
+    dio.interceptors.add(
+      AuthInterceptor(
+        readAccessToken: () => controller.state?.accessToken,
+        refreshSession: controller.refresh,
+        retryClient: _dio(apiAdapter),
+      ),
+    );
+
+    Object? failure;
+    try {
+      await dio.get<Map<String, dynamic>>('/api/v1/me');
+    } catch (error) {
+      failure = error;
+    }
+
+    expect(failure, isA<DioException>());
+    expect((failure as DioException).response?.statusCode, 401);
+    expect(apiAdapter.calls, 2);
+    expect(refreshAdapter.calls, 1);
+  });
 }
