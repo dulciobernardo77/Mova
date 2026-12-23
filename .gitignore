@@ -51,3 +51,6 @@ key.properties
 
 # Local API output redirected by the scheduled task
 /services/mova-api/*.log*
+
+org.eclipse.*/
+.github/modernize/
