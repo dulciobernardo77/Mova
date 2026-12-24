@@ -10,6 +10,7 @@ import 'local_store.dart';
 import 'offline_context.dart';
 import 'outbox.dart';
 import 'outbox_runner.dart';
+import 'rejections.dart';
 import 'sync_controller.dart';
 
 final jsonCacheProvider = Provider<JsonCache>(
@@ -27,11 +28,21 @@ final outboxProvider = Provider<Outbox>((ref) {
   return outbox;
 });
 
+/// Rejections of the signed-in user, persisted beside the outbox and scoped to
+/// the account so another user on the same phone never sees them.
+final rejectionStoreProvider = Provider<RejectionStore>((ref) {
+  return RejectionStore(
+    ref.watch(localStoreProvider),
+    userId: ref.watch(sessionProvider.select((session) => session?.userId)),
+  );
+});
+
 final syncProvider = StateNotifierProvider<SyncController, SyncState>((ref) {
   final outbox = ref.watch(outboxProvider);
   return SyncController(
     OutboxRunner(outbox: outbox, send: _dioSender(ref)),
     outbox,
+    rejectionStore: ref.watch(rejectionStoreProvider),
   );
 });
 

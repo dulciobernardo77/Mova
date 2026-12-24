@@ -20,7 +20,8 @@ Future<void> main() async {
   final store = SessionStore(storage);
   final restored = await store.restore();
 
-  // Cache and outbox live in plain preferences: small JSON documents, no secrets.
+  // Cache, outbox and rejections live in plain preferences: small JSON documents,
+  // already stripped of secrets.
   final localStore = PreferencesStore(await SharedPreferences.getInstance());
 
   runApp(
