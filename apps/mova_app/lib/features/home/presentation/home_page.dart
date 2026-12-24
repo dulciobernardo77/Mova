@@ -115,7 +115,7 @@ class HomePage extends ConsumerWidget {
               icon: Icons.directions_run,
               title: 'Sessão livre',
               subtitle: 'Cronómetro e calorias estimadas',
-              onTap: () => context.go('/app/activity'),
+              onTap: () => context.push('/app/activity'),
             ),
           ],
         ),

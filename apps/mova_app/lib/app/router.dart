@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../core/session/session.dart';
 import '../core/session/session_controller.dart';
 import '../design_system/mova_theme.dart';
+import '../features/activity/presentation/activity_page.dart';
 import '../features/auth/presentation/login_page.dart';
 import '../features/auth/presentation/register_page.dart';
 import '../features/auth/presentation/welcome_page.dart';
@@ -53,6 +54,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/register',
         builder: (context, state) => const RegisterPage(),
+      ),
+      GoRoute(
+        path: '/app/activity',
+        builder: (context, state) => const ActivityPage(),
       ),
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) =>
