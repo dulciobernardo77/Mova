@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/offline/offline_providers.dart';
 import '../../../design_system/mova_theme.dart';
+import 'rejected_writes_sheet.dart';
 
 /// Slim status strip above the tabs: it only appears when something is queued or the
 /// phone lost the network, so it never steals space from a working app.
@@ -69,7 +70,12 @@ class SyncBanner extends ConsumerWidget {
                   ),
                 ),
               ),
-              if (sync.flushing)
+              if (sync.hasRejected)
+                TextButton(
+                  onPressed: () => showRejectedWritesSheet(context),
+                  child: const Text('Rever'),
+                )
+              else if (sync.flushing)
                 const Padding(
                   padding: EdgeInsets.symmetric(horizontal: 12),
                   child: SizedBox(
@@ -85,12 +91,6 @@ class SyncBanner extends ConsumerWidget {
                 TextButton(
                   onPressed: () => ref.read(syncProvider.notifier).flush(),
                   child: const Text('Sincronizar'),
-                )
-              else if (sync.hasRejected)
-                TextButton(
-                  onPressed: () =>
-                      ref.read(syncProvider.notifier).dismissRejection(),
-                  child: const Text('Fechar'),
                 )
               else
                 const TextButton(
