@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../design_system/mova_theme.dart';
 import '../../../design_system/widgets.dart';
@@ -112,7 +113,21 @@ class _ActivityPageState extends State<ActivityPage> {
     final started = _watch.elapsed > Duration.zero;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Atividade')),
+      appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back),
+          tooltip: 'Voltar',
+          onPressed: () {
+            // Deep links open this route without a stack to pop.
+            if (context.canPop()) {
+              context.pop();
+            } else {
+              context.go('/app/home');
+            }
+          },
+        ),
+        title: const Text('Atividade'),
+      ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
         children: <Widget>[
