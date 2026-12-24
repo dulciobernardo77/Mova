@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'outbox.dart';
 import 'outbox_runner.dart';
+import 'rejections.dart';
 
 /// What the UI needs to know about the offline layer, in one immutable value.
 class SyncState {
@@ -13,8 +14,7 @@ class SyncState {
     this.flushing = false,
     this.lastSyncAt,
     this.lastError,
-    this.rejected = 0,
-    this.lastRejection,
+    this.rejections = const <RejectedWrite>[],
   });
 
   final bool online;
@@ -29,13 +29,18 @@ class SyncState {
 
   final String? lastError;
 
-  /// Writes dropped because the server rejected them; the user must be told, not guess.
-  final int rejected;
-
-  /// Why the last rejected write was dropped, straight from the server envelope.
-  final String? lastRejection;
+  /// Writes dropped because the server rejected them, with the reason and the
+  /// payload needed to fix them. Restored from disk on the next launch.
+  final List<RejectedWrite> rejections;
 
   bool get hasPending => pending > 0;
+
+  /// Writes dropped because the server rejected them; the user must be told, not guess.
+  int get rejected => rejections.length;
+
+  /// Why the last rejected write was dropped, straight from the server envelope.
+  String? get lastRejection =>
+      rejections.isEmpty ? null : rejections.last.message;
 
   bool get hasRejected => rejected > 0;
 
@@ -52,9 +57,11 @@ class SyncController extends StateNotifier<SyncState> {
   SyncController(
     this._runner,
     this._outbox, {
+    RejectionStore? rejectionStore,
     Duration retryInterval = const Duration(seconds: 45),
     DateTime Function()? clock,
-  })  : _clock = clock ?? DateTime.now,
+  })  : _rejectionStore = rejectionStore,
+        _clock = clock ?? DateTime.now,
         super(const SyncState()) {
     unawaited(_restore());
     _timer = Timer.periodic(retryInterval, (_) => unawaited(_retry()));
@@ -62,17 +69,21 @@ class SyncController extends StateNotifier<SyncState> {
 
   final OutboxRunner _runner;
   final Outbox _outbox;
+  final RejectionStore? _rejectionStore;
   final DateTime Function() _clock;
   late final Timer _timer;
   DateTime? _lastAttemptAt;
 
-  /// Reads the queue left behind by a previous run, then drains it if the user is signed in.
+  /// Reads the queue and the rejections left behind by a previous run, then drains
+  /// the queue if the user is signed in.
   Future<void> _restore() async {
     final pending = await _outbox.count();
-    if (!mounted) {
+    final rejections = await _rejectionStore?.all() ??
+        const <RejectedWrite>[];
+    if (!mounted || state.flushing) {
       return;
     }
-    state = _copy(pending: pending);
+    state = _copy(pending: pending, rejections: rejections);
     if (pending > 0 && _outbox.userId != null) {
       await _retry();
     }
@@ -108,6 +119,13 @@ class SyncController extends StateNotifier<SyncState> {
     _lastAttemptAt = _clock();
     try {
       final result = await _runner.flush();
+      final dropped = result.rejections;
+      final store = _rejectionStore;
+      if (store != null) {
+        for (final rejection in dropped) {
+          await store.save(rejection);
+        }
+      }
       if (mounted) {
         state = SyncState(
           online: !result.offline,
@@ -115,9 +133,7 @@ class SyncController extends StateNotifier<SyncState> {
           flushing: false,
           lastSyncAt: result.offline ? state.lastSyncAt : _clock(),
           lastError: null,
-          rejected: state.rejected + result.dropped,
-          lastRejection:
-              result.dropped > 0 ? result.lastRejection : state.lastRejection,
+          rejections: _mergeRejections(state.rejections, dropped),
         );
       }
       return result;
@@ -129,18 +145,106 @@ class SyncController extends StateNotifier<SyncState> {
     }
   }
 
-  /// Acknowledges the rejection notice so the banner can disappear.
+  /// Re-enqueues a rejected write with the same `clientId` (and, optionally, a
+  /// corrected payload) so the server replays it idempotently instead of
+  /// creating a duplicate.
+  Future<void> retryRejection(
+    String clientId, {
+    Map<String, dynamic>? body,
+  }) async {
+    final rejected = _findRejection(clientId);
+    if (rejected == null) {
+      return;
+    }
+
+    var corrected = body ?? rejected.body;
+    if (rejected.body.containsKey('clientId')) {
+      // The server deduplicates on this field: never let an edit change it.
+      corrected = <String, dynamic>{
+        ...corrected,
+        'clientId': rejected.clientId,
+      };
+    }
+
+    final queued = await _outbox.all();
+    if (queued.any((write) => write.clientId == clientId)) {
+      await _outbox.remove(clientId);
+    }
+    await _outbox.add(
+      PendingWrite(
+        clientId: rejected.clientId,
+        method: rejected.method,
+        path: rejected.path,
+        body: corrected,
+        createdAt: rejected.createdAt,
+      ),
+    );
+    await _rejectionStore?.remove(clientId);
+    await _dropFromState(clientId);
+    if (_outbox.userId != null) {
+      await flush();
+    }
+  }
+
+  /// Throws away a rejected write without resending it.
+  Future<void> discardRejection(String clientId) async {
+    await _rejectionStore?.remove(clientId);
+    await _dropFromState(clientId);
+  }
+
+  /// Acknowledges every rejection notice so the banner can disappear.
   void dismissRejection() {
     if (!mounted || !state.hasRejected) {
       return;
     }
-    state = SyncState(
-      online: state.online,
-      pending: state.pending,
-      flushing: state.flushing,
-      lastSyncAt: state.lastSyncAt,
-      lastError: state.lastError,
+    state = _copy(rejections: const <RejectedWrite>[]);
+    final store = _rejectionStore;
+    if (store != null) {
+      unawaited(store.clear());
+    }
+  }
+
+  RejectedWrite? _findRejection(String clientId) {
+    for (final rejection in state.rejections) {
+      if (rejection.clientId == clientId) {
+        return rejection;
+      }
+    }
+    return null;
+  }
+
+  Future<void> _dropFromState(String clientId) async {
+    final pending = await _outbox.count();
+    if (!mounted) {
+      return;
+    }
+    state = _copy(
+      pending: pending,
+      rejections: state.rejections
+          .where((rejection) => rejection.clientId != clientId)
+          .toList(growable: false),
     );
+  }
+
+  List<RejectedWrite> _mergeRejections(
+    List<RejectedWrite> current,
+    List<RejectedWrite> dropped,
+  ) {
+    if (dropped.isEmpty) {
+      return current;
+    }
+    final merged = current.toList();
+    for (final rejection in dropped) {
+      final index = merged.indexWhere(
+        (item) => item.clientId == rejection.clientId,
+      );
+      if (index == -1) {
+        merged.add(rejection);
+      } else {
+        merged[index] = rejection;
+      }
+    }
+    return List<RejectedWrite>.unmodifiable(merged);
   }
 
   void reportOnline() {
@@ -172,6 +276,7 @@ class SyncController extends StateNotifier<SyncState> {
     int? pending,
     bool? flushing,
     String? lastError,
+    List<RejectedWrite>? rejections,
   }) {
     return SyncState(
       online: online ?? state.online,
@@ -179,8 +284,7 @@ class SyncController extends StateNotifier<SyncState> {
       flushing: flushing ?? state.flushing,
       lastSyncAt: state.lastSyncAt,
       lastError: lastError ?? state.lastError,
-      rejected: state.rejected,
-      lastRejection: state.lastRejection,
+      rejections: rejections ?? state.rejections,
     );
   }
 

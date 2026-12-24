@@ -1,5 +1,6 @@
 import '../network/api_exception.dart';
 import 'outbox.dart';
+import 'rejections.dart';
 
 /// Sends one queued write; throws [ApiException] when the server rejects it.
 typedef PendingWriteSender = Future<void> Function(PendingWrite write);
@@ -12,6 +13,7 @@ class FlushResult {
     required this.remaining,
     required this.offline,
     this.lastRejection,
+    this.rejections = const <RejectedWrite>[],
   });
 
   static const FlushResult idle =
@@ -24,6 +26,10 @@ class FlushResult {
 
   /// Message of the last rejected write, so the UI can tell the user why it was dropped.
   final String? lastRejection;
+
+  /// Full rejection records (reason, payload, timestamp) for the writes dropped in
+  /// this pass, so they can be persisted and shown after a restart.
+  final List<RejectedWrite> rejections;
 
   final int remaining;
 
@@ -38,15 +44,21 @@ class FlushResult {
 ///  * every queued write carries the `clientId` of the original request, so a replay the
 ///    server already stored comes back as the same row instead of a duplicate.
 class OutboxRunner {
-  OutboxRunner({required this.outbox, required this.send});
+  OutboxRunner({
+    required this.outbox,
+    required this.send,
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now;
 
   final Outbox outbox;
   final PendingWriteSender send;
+  final DateTime Function() _clock;
 
   Future<FlushResult> flush() async {
     var sent = 0;
     var dropped = 0;
     String? lastRejection;
+    final rejections = <RejectedWrite>[];
 
     for (final write in await outbox.all()) {
       try {
@@ -61,10 +73,17 @@ class OutboxRunner {
             remaining: await outbox.count(),
             offline: true,
             lastRejection: lastRejection,
+            rejections: List<RejectedWrite>.unmodifiable(rejections),
           );
         }
         if (_isPermanent(error)) {
+          final rejection = RejectedWrite.fromWrite(
+            write,
+            error,
+            at: _clock(),
+          );
           await outbox.remove(write.clientId);
+          rejections.add(rejection);
           dropped += 1;
           lastRejection = error.message;
           continue;
@@ -77,6 +96,7 @@ class OutboxRunner {
           remaining: await outbox.count(),
           offline: false,
           lastRejection: lastRejection,
+          rejections: List<RejectedWrite>.unmodifiable(rejections),
         );
       }
     }
@@ -87,6 +107,7 @@ class OutboxRunner {
       remaining: await outbox.count(),
       offline: false,
       lastRejection: lastRejection,
+      rejections: List<RejectedWrite>.unmodifiable(rejections),
     );
   }
 
